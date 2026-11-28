@@ -2,6 +2,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import dns from "node:dns/promises";
 import net from "node:net";
+import { detectProvider } from "./providers.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -9,29 +10,37 @@ const MAX_BATCH = 100;
 const MAX_REDIRECTS = 12;
 const TIMEOUT_MS = 10000;
 const CONCURRENCY = 8;
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const cache = new Map();
 
 app.disable("x-powered-by");
 app.use(express.json({ limit: "64kb" }));
 app.use(rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false }));
 
+// Configure EVO_API_KEY in production. Keep /health public for hosting probes.
+app.use("/api", (req, res, next) => {
+  const expected = process.env.EVO_API_KEY;
+  if (!expected) return next();
+  if (req.get("authorization") !== `Bearer ${expected}`) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  next();
+});
+
 function isPublicAddress(address) {
   if (net.isIP(address) === 4) {
-    const p = address.split(".").map(Number);
-    const [a,b] = p;
+    const [a,b] = address.split(".").map(Number);
     return !(a === 0 || a === 10 || a === 127 || a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) || (a === 192 && b === 0) ||
-      (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+      (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+      (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19 || b === 51)) ||
       (a === 203 && b === 0));
   }
   if (net.isIP(address) === 6) {
     const v = address.toLowerCase();
-    return v === "::1" ? false :
-      !(v === "::" || v.startsWith("fc") || v.startsWith("fd") ||
-        v.startsWith("fe8") || v.startsWith("fe9") ||
-        v.startsWith("fea") || v.startsWith("feb") ||
-        v.startsWith("::ffff:") || v.startsWith("2001:db8:"));
+    return !(v === "::" || v === "::1" || v.startsWith("fc") || v.startsWith("fd") ||
+      v.startsWith("fe8") || v.startsWith("fe9") || v.startsWith("fea") ||
+      v.startsWith("feb") || v.startsWith("::ffff:") || v.startsWith("2001:db8:"));
   }
   return false;
 }
@@ -58,9 +67,12 @@ async function validatePublicUrl(raw) {
 
 async function resolveOne(input) {
   const started = Date.now();
+  const cached = cache.get(input);
+  if (cached && cached.expiresAt > Date.now()) return { ...cached.value, cached: true };
   let current;
   try {
     current = await validatePublicUrl(input);
+    const provider = detectProvider(current.hostname);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       await validatePublicUrl(current.href);
       const controller = new AbortController();
@@ -68,34 +80,32 @@ async function resolveOne(input) {
       let response;
       try {
         response = await fetch(current, {
-          method: "GET",
-          redirect: "manual",
-          signal: controller.signal,
-          headers: { "user-agent": "EvoBypass-LinkResolver/1.0", "accept": "*/*" }
+          method: "GET", redirect: "manual", signal: controller.signal,
+          headers: { "user-agent": "EvoBypass-LinkResolver/1.0", accept: "*/*" }
         });
-      } finally {
-        clearTimeout(timer);
-      }
+      } finally { clearTimeout(timer); }
 
       if ([301,302,303,307,308].includes(response.status)) {
         const location = response.headers.get("location");
-        if (!location) return { input, success: true, finalUrl: current.href, status: response.status, hops: hop, durationMs: Date.now()-started };
+        try { await response.body?.cancel(); } catch {}
+        if (!location) {
+          const value = { input, success: true, provider, finalUrl: current.href, status: response.status, hops: hop, durationMs: Date.now()-started };
+          cache.set(input, { value, expiresAt: Date.now()+CACHE_TTL_MS });
+          return value;
+        }
         if (hop === MAX_REDIRECTS) throw new Error("Redirect limit exceeded");
         current = new URL(location, current);
         continue;
       }
-
-      return {
-        input, success: true, finalUrl: current.href,
-        status: response.status, hops: hop, durationMs: Date.now()-started
-      };
+      try { await response.body?.cancel(); } catch {}
+      const value = { input, success: true, provider, finalUrl: current.href, status: response.status, hops: hop, durationMs: Date.now()-started };
+      cache.set(input, { value, expiresAt: Date.now()+CACHE_TTL_MS });
+      return value;
     }
     throw new Error("Redirect limit exceeded");
   } catch (error) {
-    return {
-      input, success: false, error: error.name === "AbortError" ? "Request timed out" : error.message,
-      durationMs: Date.now()-started
-    };
+    return { input, success: false, provider: current ? detectProvider(current.hostname) : "unknown",
+      error: error.name === "AbortError" ? "Request timed out" : error.message, durationMs: Date.now()-started };
   }
 }
 
@@ -113,6 +123,12 @@ async function mapLimit(items, limit, fn) {
 }
 
 app.get("/health", (_req, res) => res.json({ ok: true, service: "evo-bypass-backend" }));
+app.get("/api/v1/providers", (_req, res) => res.json({
+  providers: [
+    "linkvertise", "lootlinks", "work.ink", "link-target", "unknown"
+  ],
+  note: "Provider identification is informational. Only ordinary HTTP redirects are resolved."
+}));
 
 app.post("/api/v1/resolve", async (req, res) => {
   const { url } = req.body ?? {};
@@ -126,8 +142,8 @@ app.post("/api/v1/resolve/batch", async (req, res) => {
       urls.some(url => typeof url !== "string" || !url.trim())) {
     return res.status(400).json({ error: `Provide an array of 1 to ${MAX_BATCH} URL strings` });
   }
-  const results = await mapLimit(urls, CONCURRENCY, resolveOne);
-  res.json({ count: results.length, successful: results.filter(x => x.success).length, results });
+  const results = await mapLimit(urls, CONCURRENCY, url => resolveOne(url.trim()));
+  res.json({ count: results.length, successful: results.filter(x => x.success).length, failed: results.filter(x => !x.success).length, results });
 });
 
 app.use((err, _req, res, _next) => {

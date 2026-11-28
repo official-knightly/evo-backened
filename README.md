@@ -1,6 +1,6 @@
 # Evo Bypass Backend
 
-Node.js API for identifying known shortener hosts and resolving ordinary public HTTP redirect chains. Supports single URLs and batches of up to 100 links.
+Node.js API for identifying known shortener hosts (including BoostyLink) and resolving ordinary public HTTP redirect chains. Supports single URLs and batches of up to 100 links.
 
 ## Deploy on Render
 
@@ -28,7 +28,7 @@ npm start
 ## API
 
 - `GET /health` — public health check.
-- `GET /api/v1/providers` — known host labels.
+- `GET /api/v1/providers` — known host labels, including `boostylink` for `boostylink.com`.
 - `POST /api/v1/resolve` — body: `{"url":"https://short.example/abc"}`.
 - `POST /api/v1/resolve/batch` — body: `{"urls":["https://short.example/a","https://short.example/b"]}` (maximum 100).
 
@@ -61,4 +61,4 @@ If `EVO_API_KEY` is configured on Render, use the Tampermonkey menu command **Se
 - `GET /tampermonkey/evo-bypass.user.js` — installable userscript.
 - Both API endpoints use the same optional `EVO_API_KEY` Bearer authentication and global API rate limit.
 
-The userscript only identifies the listed provider domains and submits URLs to the backend. It does not automate or defeat CAPTCHAs, login pages, surveys, ad/task gates, payment gates, or other access controls. Resolution still depends on ordinary HTTP redirects being exposed by the target.
+The userscript recognizes `boostylink.com` (BoostyLink) alongside the other listed provider domains. The userscript only identifies the listed provider domains and submits URLs to the backend. It does not automate or defeat CAPTCHAs, login pages, surveys, ad/task gates, payment gates, or other access controls. Resolution still depends on ordinary HTTP redirects being exposed by the target.

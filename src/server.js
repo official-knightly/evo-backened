@@ -162,7 +162,7 @@ app.post("/api/v1/tampermonkey/resolve/batch", async (req, res) => {
 });
 app.get("/api/v1/providers", (_req, res) => res.json({
   providers: [
-    "linkvertise", "lootlinks", "work.ink", "link-target", "unknown"
+    "linkvertise", "lootlinks", "work.ink", "link-target", "boostylink", "unknown"
   ],
   note: "Provider identification is informational. Only ordinary HTTP redirects are resolved."
 }));

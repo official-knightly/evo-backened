@@ -39,3 +39,26 @@ Batch work is limited to 8 concurrent requests. Successful results are cached in
 Provider labels do not mean a provider-specific gate has been bypassed. This service follows standard HTTP redirects only. It does not defeat CAPTCHAs, login, surveys, payment/paywall, advertising/task gates, or extract hidden destinations from protected pages. Use only with links you are authorized to access.
 
 For production, add network-level egress controls and durable storage/queueing before handling untrusted high-volume traffic. DNS validation alone is not a complete defense against DNS rebinding.
+
+## Tampermonkey integration
+
+The backend now serves an installable userscript and dedicated endpoints. This integration is part of **this backend repository**; it does not require changing the Evo Bypass frontend repository.
+
+### Install the userscript
+
+Open this URL in a browser with Tampermonkey installed:
+
+`https://evo-backened.onrender.com/tampermonkey/evo-bypass.user.js`
+
+Install it in Tampermonkey. It adds an **Evo resolve** button beside recognized shortener links and a **Resolve this page with Evo** button on recognized provider pages. The userscript calls the backend with Tampermonkey's `GM_xmlhttpRequest` permission.
+
+If `EVO_API_KEY` is configured on Render, use the Tampermonkey menu command **Set Evo Bypass API key** to save the same key in Tampermonkey's private script storage. Do not publish the key or put it in a website's frontend code. If no API key is configured on Render, leave the key blank.
+
+### Tampermonkey API endpoints
+
+- `POST /api/v1/tampermonkey/resolve` — body: `{"url":"https://short.example/abc"}`.
+- `POST /api/v1/tampermonkey/resolve/batch` — body: `{"urls":["https://short.example/a","https://short.example/b"]}` (maximum 100).
+- `GET /tampermonkey/evo-bypass.user.js` — installable userscript.
+- Both API endpoints use the same optional `EVO_API_KEY` Bearer authentication and global API rate limit.
+
+The userscript only identifies the listed provider domains and submits URLs to the backend. It does not automate or defeat CAPTCHAs, login pages, surveys, ad/task gates, payment gates, or other access controls. Resolution still depends on ordinary HTTP redirects being exposed by the target.

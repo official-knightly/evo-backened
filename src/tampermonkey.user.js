@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Evo Bypass - Backend Link Resolver
 // @namespace    https://evo-backened.onrender.com/
-// @version      1.0.0
+// @version      1.1.0
 // @description  Send supported short links to the Evo Bypass backend resolver.
 // @match        *://*/*
 // @connect      evo-backened.onrender.com
@@ -19,7 +19,7 @@
   const PROVIDERS = [
     "linkvertise.com", "linkvertise.net",
     "lootlinks.co", "loot-link.com", "lootlinks.com",
-    "work.ink", "link-target.net"
+    "work.ink", "link-target.net", "boostylink.com"
   ];
   const BUTTON_ATTR = "data-evo-tm-button";
 

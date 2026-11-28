@@ -2,6 +2,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import dns from "node:dns/promises";
 import net from "node:net";
+import { readFile } from "node:fs/promises";
 import { detectProvider } from "./providers.js";
 
 const app = express();
@@ -123,6 +124,42 @@ async function mapLimit(items, limit, fn) {
 }
 
 app.get("/health", (_req, res) => res.json({ ok: true, service: "evo-bypass-backend" }));
+
+// Public install URL for the Tampermonkey userscript. API calls still use /api auth.
+app.get("/tampermonkey/evo-bypass.user.js", async (_req, res, next) => {
+  try {
+    const script = await readFile(new URL("./tampermonkey.user.js", import.meta.url), "utf8");
+    res.type("application/javascript; charset=utf-8").set("Cache-Control", "no-cache").send(script);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Dedicated Tampermonkey API. When EVO_API_KEY is configured, send it as a Bearer token.
+app.post("/api/v1/tampermonkey/resolve", async (req, res) => {
+  const { url } = req.body ?? {};
+  if (typeof url !== "string" || !url.trim()) {
+    return res.status(400).json({ success: false, error: "Provide a URL string" });
+  }
+  const result = await resolveOne(url.trim());
+  res.json({ ...result, integration: "tampermonkey" });
+});
+
+app.post("/api/v1/tampermonkey/resolve/batch", async (req, res) => {
+  const { urls } = req.body ?? {};
+  if (!Array.isArray(urls) || urls.length === 0 || urls.length > MAX_BATCH ||
+      urls.some(url => typeof url !== "string" || !url.trim())) {
+    return res.status(400).json({ success: false, error: `Provide an array of 1 to ${MAX_BATCH} URL strings` });
+  }
+  const results = await mapLimit(urls, CONCURRENCY, url => resolveOne(url.trim()));
+  res.json({
+    integration: "tampermonkey",
+    count: results.length,
+    successful: results.filter(x => x.success).length,
+    failed: results.filter(x => !x.success).length,
+    results
+  });
+});
 app.get("/api/v1/providers", (_req, res) => res.json({
   providers: [
     "linkvertise", "lootlinks", "work.ink", "link-target", "unknown"
